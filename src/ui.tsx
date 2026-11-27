@@ -334,13 +334,15 @@ export function MonthSwitcher({
   month,
   onChange,
   className,
+  allowFuture = false,
 }: {
   month: string
   onChange: (month: string) => void
   className?: string
+  allowFuture?: boolean
 }) {
   const now = currentMonth()
-  const canNext = month < now
+  const canNext = allowFuture || month < now
   return (
     <div className={cn('month-nav', className)}>
       <button

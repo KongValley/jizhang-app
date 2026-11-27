@@ -49,6 +49,8 @@ export interface Account {
   nature: AccountNature
   /** 期初余额（分）；负债账户用负数表示期初欠款 */
   initialBalance: number
+  /** 每月还款日（1-31），仅负债账户使用；大月日期在小月自动落到月末 */
+  dueDay?: number
   archived?: boolean
 }
 

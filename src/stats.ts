@@ -11,7 +11,7 @@ import type {
   Transaction,
 } from './types'
 import type { IconName } from './icon-set'
-import { addMonths, clamp, currentMonth, daysInMonth, monthEndKey, monthProgress, todayKey } from './utils'
+import { addMonths, clamp, currentMonth, daysInMonth, monthEndKey, monthProgress, pad2, todayKey } from './utils'
 
 export interface Summary {
   expense: number
@@ -921,7 +921,11 @@ export function debtSummary(data: AppData, today = todayKey()): DebtSummary {
     const plan = plans.get(account.id)
     const balance = nowBalances.get(account.id) ?? account.initialBalance
     const owed = Math.max(0, -balance)
-    const isTracked = plan !== undefined || account.initialBalance < 0 || owed > 0
+    const isTracked =
+      plan !== undefined ||
+      account.initialBalance < 0 ||
+      owed > 0 ||
+      (!account.archived && account.dueDay !== undefined)
     if (!isTracked) continue
     // 有还款计划时以计划本金为准；否则用「当前欠款 / 期初欠款」中较大者，
     // 这样新增借款会让 repaid 变负、overPrincipal 真正生效
@@ -1014,6 +1018,304 @@ export function debtProjection(items: DebtItem[], maxMonths = 600): { month: str
     if (!alive) break
   }
   return points
+}
+
+/* ---------------- 还款日历 ---------------- */
+
+export type RepaymentStatus = 'overdue' | 'today' | 'upcoming' | 'partial' | 'paid' | 'settled'
+
+export interface RepaymentItem {
+  account: Account
+  plan?: DebtPlan
+  /** 账户设定的每月还款日（1-31） */
+  dueDay: number
+  /** 该月实际落地的还款日期 YYYY-MM-DD（小月自动截断到月末） */
+  date: string
+  /** 当前总欠款（分，正数） */
+  owed: number
+  /** 该月预计应还金额（分） */
+  expectedAmount: number
+  /** 该月实际已还金额（分，转入该负债账户的转账 + 该账户收入） */
+  repaidInMonth: number
+  /** 该月仍需还款金额（分） */
+  remainingAmount: number
+  /** 距离还款日的天数（正数=还有 N 天，0=今天，负数=已逾期 |N| 天） */
+  daysDiff: number
+  status: RepaymentStatus
+}
+
+export interface RepaymentCalendarDay {
+  date: string
+  day: number
+  items: RepaymentItem[]
+  /** 当天预计应还总额（分） */
+  totalExpected: number
+  /** 当天待还总额（分） */
+  totalRemaining: number
+  /** 当天最高优先级状态 */
+  status: RepaymentStatus | null
+}
+
+export interface RepaymentCalendarData {
+  month: string
+  /** 最多 6 行，每行 7 格（周一开始，空位为 null） */
+  weeks: (RepaymentCalendarDay | null)[][]
+  days: RepaymentCalendarDay[]
+  /** 该月全部还款条目（按日期升序，同日按待还降序） */
+  items: RepaymentItem[]
+  /** 有还款安排的天数 */
+  dueDaysCount: number
+  /** 本月预计应还总额（分） */
+  totalExpected: number
+  /** 本月已还总额（分） */
+  totalRepaid: number
+  /** 本月待还总额（分） */
+  totalRemaining: number
+  /** 已逾期笔数 */
+  overdueCount: number
+  /** 今日到期笔数 */
+  todayCount: number
+  /** 未还清笔数（逾期 / 今日 / 已还部分 / 待还） */
+  pendingCount: number
+  /** 最近一笔未还清的还款 */
+  nextDue: RepaymentItem | null
+}
+
+const REPAYMENT_STATUS_PRIORITY: Record<RepaymentStatus, number> = {
+  overdue: 6,
+  today: 5,
+  partial: 4,
+  upcoming: 3,
+  paid: 2,
+  settled: 1,
+}
+
+/** 某月的实际还款日期（例如每月 31 日在 2 月落到 28/29 日） */
+export function dueDateInMonth(month: string, dueDay: number): string {
+  const maxDay = daysInMonth(month)
+  const day = Math.min(Math.max(1, Math.round(dueDay)), maxDay)
+  return `${month}-${pad2(day)}`
+}
+
+function diffDays(from: string, to: string): number {
+  const [fy, fm, fd] = from.split('-').map(Number)
+  const [ty, tm, td] = to.split('-').map(Number)
+  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86_400_000)
+}
+
+function isPendingStatus(status: RepaymentStatus): boolean {
+  return status === 'overdue' || status === 'today' || status === 'partial' || status === 'upcoming'
+}
+
+/**
+ * 构建指定月份的还款日历。
+ * 一次遍历算账户当前余额，一次遍历算当月已还金额，整体 O(A + N)。
+ */
+export function repaymentCalendar(
+  data: AppData,
+  month: string,
+  today = todayKey(),
+): RepaymentCalendarData {
+  const balances = balanceMap(data.transactions, data.accounts)
+  const plans = new Map(data.debts.map((d) => [d.accountId, d]))
+
+  // 显式按流水类型统计当月流入负债账户的还款额（转入 + 收入）
+  const repaidByAccount = new Map<string, number>()
+  for (const t of data.transactions) {
+    if (!t.date.startsWith(month)) continue
+    if (t.type === 'transfer' && t.toAccountId) {
+      repaidByAccount.set(t.toAccountId, (repaidByAccount.get(t.toAccountId) ?? 0) + t.amount)
+    } else if (t.type === 'income') {
+      repaidByAccount.set(t.accountId, (repaidByAccount.get(t.accountId) ?? 0) + t.amount)
+    }
+  }
+
+  const items: RepaymentItem[] = []
+  for (const account of data.accounts) {
+    if (account.archived) continue
+    if (accountNature(account) !== 'liability') continue
+    if (account.dueDay === undefined) continue
+
+    const balance = balances.get(account.id) ?? account.initialBalance
+    const owed = Math.max(0, -balance)
+    const repaidInMonth = repaidByAccount.get(account.id) ?? 0
+    const plan = plans.get(account.id)
+    const planPay = plan && plan.monthlyPayment > 0 ? plan.monthlyPayment : 0
+    const date = dueDateInMonth(month, account.dueDay)
+    const daysDiff = diffDays(today, date)
+
+    let expectedAmount = 0
+    let remainingAmount = 0
+    let status: RepaymentStatus
+
+    if (planPay > 0) {
+      if (owed === 0 && repaidInMonth === 0) {
+        status = 'settled'
+      } else {
+        expectedAmount = Math.min(planPay, owed + repaidInMonth)
+        remainingAmount = Math.max(0, Math.min(expectedAmount - repaidInMonth, owed))
+        if (remainingAmount === 0) {
+          status = 'paid'
+        } else if (date < today) {
+          status = 'overdue'
+        } else if (date === today) {
+          status = 'today'
+        } else if (repaidInMonth > 0) {
+          status = 'partial'
+        } else {
+          status = 'upcoming'
+        }
+      }
+    } else if (repaidInMonth > 0) {
+      expectedAmount = repaidInMonth
+      remainingAmount = 0
+      status = 'paid'
+    } else if (owed > 0) {
+      expectedAmount = owed
+      remainingAmount = owed
+      status = date < today ? 'overdue' : date === today ? 'today' : 'upcoming'
+    } else {
+      status = 'settled'
+    }
+
+    items.push({
+      account,
+      plan,
+      dueDay: account.dueDay,
+      date,
+      owed,
+      expectedAmount,
+      repaidInMonth,
+      remainingAmount,
+      daysDiff,
+      status,
+    })
+  }
+
+  items.sort((a, b) =>
+    a.date !== b.date
+      ? a.date < b.date
+        ? -1
+        : 1
+      : b.remainingAmount !== a.remainingAmount
+        ? b.remainingAmount - a.remainingAmount
+        : b.owed - a.owed,
+  )
+
+  const byDate = new Map<string, RepaymentItem[]>()
+  for (const item of items) {
+    const arr = byDate.get(item.date)
+    if (arr) arr.push(item)
+    else byDate.set(item.date, [item])
+  }
+
+  const totalDays = daysInMonth(month)
+  const days: RepaymentCalendarDay[] = []
+  for (let d = 1; d <= totalDays; d++) {
+    const date = `${month}-${pad2(d)}`
+    const list = byDate.get(date) ?? []
+    let status: RepaymentStatus | null = null
+    let totalExpected = 0
+    let totalRemaining = 0
+    for (const item of list) {
+      totalExpected += item.expectedAmount
+      totalRemaining += item.remainingAmount
+      if (!status || REPAYMENT_STATUS_PRIORITY[item.status] > REPAYMENT_STATUS_PRIORITY[status]) {
+        status = item.status
+      }
+    }
+    days.push({ date, day: d, items: list, totalExpected, totalRemaining, status })
+  }
+
+  const [y, m] = month.split('-').map(Number)
+  const firstWeekday = (new Date(y, m - 1, 1).getDay() + 6) % 7 // 周一为 0
+  const weeks: (RepaymentCalendarDay | null)[][] = []
+  let current: (RepaymentCalendarDay | null)[] = Array.from({ length: firstWeekday }, () => null)
+  for (const day of days) {
+    current.push(day)
+    if (current.length === 7) {
+      weeks.push(current)
+      current = []
+    }
+  }
+  if (current.length) {
+    while (current.length < 7) current.push(null)
+    weeks.push(current)
+  }
+
+  let totalExpected = 0
+  let totalRepaid = 0
+  let totalRemaining = 0
+  let overdueCount = 0
+  let todayCount = 0
+  let pendingCount = 0
+  let nextDue: RepaymentItem | null = null
+
+  for (const item of items) {
+    totalExpected += item.expectedAmount
+    totalRepaid += item.repaidInMonth
+    totalRemaining += item.remainingAmount
+    if (item.status === 'overdue') overdueCount += 1
+    if (item.status === 'today') todayCount += 1
+    if (isPendingStatus(item.status)) {
+      pendingCount += 1
+      if (!nextDue) nextDue = item
+    }
+  }
+
+  return {
+    month,
+    weeks,
+    days,
+    items,
+    dueDaysCount: byDate.size,
+    totalExpected,
+    totalRepaid,
+    totalRemaining,
+    overdueCount,
+    todayCount,
+    pendingCount,
+    nextDue,
+  }
+}
+
+/**
+ * 近期需要关注的未还清还款（含本月已逾期、今天到期、以及未来 withinDays 天内到期，支持跨月/跨年）。
+ */
+export function upcomingRepayments(
+  data: AppData,
+  withinDays = 7,
+  today = todayKey(),
+): RepaymentItem[] {
+  const thisMonth = today.slice(0, 7)
+  const calThis = repaymentCalendar(data, thisMonth, today)
+  const result: RepaymentItem[] = []
+  const seenAccounts = new Set<string>()
+
+  for (const item of calThis.items) {
+    if (!isPendingStatus(item.status)) continue
+    if (item.daysDiff <= withinDays) {
+      result.push(item)
+      seenAccounts.add(item.account.id)
+    }
+  }
+
+  // 月末时顺带看下个月（处理跨月 / 跨年）
+  if (diffDays(today, monthEndKey(thisMonth)) < withinDays) {
+    const calNext = repaymentCalendar(data, addMonths(thisMonth, 1), today)
+    for (const item of calNext.items) {
+      if (!isPendingStatus(item.status)) continue
+      if (seenAccounts.has(item.account.id)) continue
+      if (item.daysDiff <= withinDays) {
+        result.push(item)
+        seenAccounts.add(item.account.id)
+      }
+    }
+  }
+
+  return result.sort((a, b) =>
+    a.date !== b.date ? (a.date < b.date ? -1 : 1) : b.remainingAmount - a.remainingAmount,
+  )
 }
 
 /* ---------------- 连续超支 ---------------- */

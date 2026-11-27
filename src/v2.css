@@ -2008,3 +2008,516 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---------------- 还款日历 ---------------- */
+
+.tag--warn {
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  color: var(--warn);
+}
+
+.due-day-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 13.5px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.due-day-input:focus-within {
+  border-color: var(--primary);
+  background: var(--surface);
+}
+
+.due-day-input input {
+  width: 56px;
+  padding: 4px 6px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.due-day-input input:focus {
+  outline: none;
+}
+
+.due-day-input .text-btn {
+  margin-left: auto;
+  font-size: 12px;
+}
+
+.repay-cal__head {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.repay-cal__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 16px 6px 6px;
+  text-align: center;
+}
+
+.repay-cal__setup {
+  justify-content: center;
+  margin-top: 12px;
+}
+
+.repay-cal__summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 4px 0 12px;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.repay-cal__metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.repay-cal__metric span {
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.repay-cal__metric b {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repay-cal__metric b.is-danger {
+  color: var(--expense);
+}
+
+.repay-cal__metric b.is-income {
+  color: var(--income);
+}
+
+.repay-cal__metric em {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-style: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repay-cal__grid-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.repay-cal__week,
+.repay-cal__grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.repay-cal__week-cell {
+  color: var(--text-3);
+  font-size: 10.5px;
+  text-align: center;
+}
+
+.repay-day {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 40px;
+  padding: 4px 2px;
+  border: 1.5px solid transparent;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.1s ease;
+}
+
+.repay-day:active {
+  transform: scale(0.95);
+}
+
+.repay-day.is-empty {
+  border-color: transparent;
+  background: transparent;
+  cursor: default;
+}
+
+.repay-day__num {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.repay-day.has-due .repay-day__num {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.repay-day.has-due[data-status='overdue'],
+.repay-day.has-due[data-status='today'] {
+  background: color-mix(in srgb, var(--expense) 14%, var(--surface-2));
+}
+
+.repay-day.has-due[data-status='partial'] {
+  background: color-mix(in srgb, var(--warn) 15%, var(--surface-2));
+}
+
+.repay-day.has-due[data-status='upcoming'] {
+  background: color-mix(in srgb, var(--primary) 13%, var(--surface-2));
+}
+
+.repay-day.has-due[data-status='paid'] {
+  background: color-mix(in srgb, var(--income) 14%, var(--surface-2));
+}
+
+.repay-day.is-today {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.repay-day.is-selected {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.repay-day.is-selected .repay-day__num {
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.repay-day__dots {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2.5px;
+  height: 5px;
+}
+
+.repay-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--text-3);
+}
+
+.repay-dot[data-status='overdue'],
+.repay-dot[data-status='today'] {
+  background: var(--expense);
+}
+
+.repay-dot[data-status='partial'] {
+  background: var(--warn);
+}
+
+.repay-dot[data-status='upcoming'] {
+  background: var(--primary);
+}
+
+.repay-dot[data-status='paid'] {
+  background: var(--income);
+}
+
+.repay-cal__legend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 2px;
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.repay-cal__legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.repay-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.repay-list-head__title {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.repay-list-head__count {
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.repay-empty-day {
+  margin: 12px 0 4px;
+  color: var(--text-3);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.repay-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.repay-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 0;
+}
+
+.repay-row + .repay-row {
+  border-top: 1px solid var(--line);
+}
+
+.repay-row__body {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.repay-row__date {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+}
+
+.repay-row__date b {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.repay-row__date em {
+  font-size: 9.5px;
+  font-style: normal;
+  opacity: 0.78;
+}
+
+.repay-row__date[data-status='overdue'],
+.repay-row__date[data-status='today'] {
+  background: color-mix(in srgb, var(--expense) 13%, transparent);
+  color: var(--expense);
+}
+
+.repay-row__date[data-status='partial'] {
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  color: var(--warn);
+}
+
+.repay-row__date[data-status='upcoming'] {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.repay-row__date[data-status='paid'] {
+  background: color-mix(in srgb, var(--income) 14%, transparent);
+  color: var(--income);
+}
+
+.repay-row__main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.repay-row__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.repay-row__title b {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repay-row__sub {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repay-row__right {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.repay-row__amount {
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.repay-row__amount.is-danger {
+  color: var(--expense);
+}
+
+.repay-row__done {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--income);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.repay-row__muted {
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.repay-cal__unconfigured {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
+/* 首页即将到期还款提醒条 */
+.repay-reminder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 8px;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--primary) 24%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.repay-reminder.is-urgent {
+  border-color: color-mix(in srgb, var(--expense) 28%, transparent);
+  background: color-mix(in srgb, var(--expense) 10%, var(--surface));
+}
+
+.repay-reminder__icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--primary);
+}
+
+.repay-reminder.is-urgent .repay-reminder__icon {
+  color: var(--expense);
+}
+
+.repay-reminder__text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repay-reminder__text b {
+  font-weight: 650;
+}
+
+.repay-reminder__chevron {
+  flex: none;
+  color: var(--text-3);
+}
+
+@media (max-width: 380px) {
+  .repay-cal__week,
+  .repay-cal__grid {
+    gap: 3px;
+  }
+
+  .repay-day {
+    min-height: 36px;
+    border-radius: 8px;
+  }
+
+  .repay-day__num {
+    font-size: 11px;
+  }
+
+  .repay-cal__metric b {
+    font-size: 13px;
+  }
+}

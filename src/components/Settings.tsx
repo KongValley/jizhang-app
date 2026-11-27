@@ -295,6 +295,7 @@ export function SettingsPage({
                   </span>
                   <span className="row__sub">
                     期初 {signedYuan(account.initialBalance)} · {count} 笔账单
+                    {account.dueDay ? ` · 每月 ${account.dueDay} 日还款` : ''}
                   </span>
                 </span>
                 <span className={cn('row__value', balance < 0 && 'is-danger')}>
@@ -686,6 +687,7 @@ function AccountEditor({
   const [initial, setInitial] = useState(() =>
     account ? centsToInput(Math.abs(account.initialBalance)) : '',
   )
+  const [dueDay, setDueDay] = useState(() => (account?.dueDay ? String(account.dueDay) : ''))
 
   const kindMeta = ACCOUNT_KINDS.find((k) => k.value === kind) ?? ACCOUNT_KINDS[0]
   const isLiability = nature === 'liability'
@@ -696,12 +698,22 @@ function AccountEditor({
       toast('请填写账户名称')
       return
     }
+    let parsedDueDay: number | undefined
+    if (isLiability && dueDay.trim()) {
+      const n = Number(dueDay.trim())
+      if (!Number.isInteger(n) || n < 1 || n > 31) {
+        toast('每月还款日请填写 1 到 31 之间的整数')
+        return
+      }
+      parsedDueDay = n
+    }
     const amount = parseAmountText(initial)
     const payload = {
       name: trimmed,
       kind,
       nature,
       initialBalance: isLiability ? -Math.abs(amount) : amount,
+      dueDay: isLiability ? parsedDueDay : undefined,
     }
     if (account) {
       updateAccount(account.id, payload)
@@ -791,6 +803,46 @@ function AccountEditor({
           </div>
           {isLiability && <p className="field__hint">填入当前欠款金额，例如信用卡未还 ¥1,200 就填 1200</p>}
         </div>
+
+        {isLiability && (
+          <div className="field">
+            <span className="field__label">每月还款日（可选）</span>
+            <div className="due-day-input">
+              <span>每月</span>
+              <input
+                inputMode="numeric"
+                name="dueDay"
+                aria-label="每月还款日"
+                value={dueDay}
+                placeholder="不设"
+                maxLength={2}
+                onChange={(e) => {
+                  const next = e.target.value.replace(/[^\d]/g, '')
+                  if (!next || (Number(next) >= 1 && Number(next) <= 31)) setDueDay(next)
+                }}
+              />
+              <span>日</span>
+              {dueDay && (
+                <button type="button" className="text-btn" onClick={() => setDueDay('')}>
+                  清除
+                </button>
+              )}
+            </div>
+            <div className="chips chips--wrap">
+              {[1, 5, 10, 15, 20, 25, 31].map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  className={cn('chip chip--sm', dueDay === String(d) && 'is-active')}
+                  onClick={() => setDueDay(String(d))}
+                >
+                  {d === 31 ? '月末' : `${d}日`}
+                </button>
+              ))}
+            </div>
+            <p className="field__hint">设置后会在「统计 → 还款」的还款日历中标出还款日期</p>
+          </div>
+        )}
 
         <button className="btn btn--primary btn--block btn--tall" onClick={save}>
           保存

@@ -16,6 +16,7 @@ import {
   summarize,
   txInMonth,
   txTypeLabel,
+  upcomingRepayments,
 } from '../stats'
 import {
   cn,
@@ -49,6 +50,7 @@ interface HomeProps {
   onQuickAdd: (input: QuickAddInput) => void
   onManageTemplates: () => void
   onOpenAchievements: () => void
+  onOpenRepaymentCalendar?: () => void
 }
 
 export function HomePage({
@@ -59,6 +61,7 @@ export function HomePage({
   onQuickAdd,
   onManageTemplates,
   onOpenAchievements,
+  onOpenRepaymentCalendar,
 }: HomeProps) {
   const { data, addTemplate } = useStore()
   const { toast } = useUi()
@@ -181,6 +184,7 @@ export function HomePage({
   )
   const overToday = allowance ? allowance.todaySpent > allowance.todayAllow : false
   const record = useMemo(() => recordStreak(data.transactions), [data.transactions])
+  const upcoming = useMemo(() => upcomingRepayments(data, 7, today), [data, today])
   const greeting = greetingFor()
 
   return (
@@ -344,6 +348,35 @@ export function HomePage({
           </span>
         </div>
       )}
+
+      {isThisMonth && upcoming.length > 0 && (() => {
+        const first = upcoming[0]
+        const urgent = first.status === 'overdue' || first.status === 'today'
+        const timing =
+          first.status === 'overdue'
+            ? `已逾期 ${Math.abs(first.daysDiff)} 天`
+            : first.status === 'today'
+              ? '今天到期'
+              : first.daysDiff === 1
+                ? '明天还款'
+                : `${first.daysDiff} 天后还款`
+        return (
+          <button
+            type="button"
+            className={cn('repay-reminder', urgent && 'is-urgent')}
+            onClick={onOpenRepaymentCalendar}
+          >
+            <span className="repay-reminder__icon" aria-hidden="true">
+              <Icon name={urgent ? 'alert' : 'bell'} size={15} />
+            </span>
+            <span className="repay-reminder__text">
+              <b>{first.account.name}</b> {timing} · 待还 {smartYuan(first.remainingAmount)}
+              {upcoming.length > 1 ? ` 等 ${upcoming.length} 笔` : ''}
+            </span>
+            <Icon name="chevron-right" size={14} className="repay-reminder__chevron" />
+          </button>
+        )
+      })()}
 
       {accounts.length > 0 && (
         <div className="chips chips--scroll account-filter">

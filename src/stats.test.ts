@@ -9,6 +9,7 @@ import {
   dailyAllowance,
   debtProjection,
   debtSummary,
+  dueDateInMonth,
   dueInstances,
   expenseHeatmap,
   fixedExpenses,
@@ -18,6 +19,7 @@ import {
   overspendStreak,
   parseQuickAdd,
   periodComparison,
+  repaymentCalendar,
   spentByCategory,
   spentFor,
   spentFromMap,
@@ -25,6 +27,7 @@ import {
   topWithRest,
   totalBalance,
   trend,
+  upcomingRepayments,
   breakdown,
 } from './stats'
 
@@ -632,5 +635,137 @@ describe('parseQuickAdd', () => {
 
   it('空输入返回 null', () => {
     expect(parseQuickAdd('   ', categories)).toBeNull()
+  })
+})
+
+/* ------------------------------------------------------------------ */
+/* 还款日历                                                            */
+/* ------------------------------------------------------------------ */
+
+describe('dueDateInMonth', () => {
+  it('大月 31 日在小月与闰年/平年 2 月自动落到月末', () => {
+    expect(dueDateInMonth('2026-02', 31)).toBe('2026-02-28')
+    expect(dueDateInMonth('2024-02', 31)).toBe('2024-02-29')
+    expect(dueDateInMonth('2026-04', 31)).toBe('2026-04-30')
+    expect(dueDateInMonth('2026-03', 15)).toBe('2026-03-15')
+  })
+})
+
+describe('repaymentCalendar', () => {
+  it('按还款日归集负债账户，忽略资产账户、归档账户与未设还款日的账户', () => {
+    const data = makeData({
+      accounts: [
+        account({ id: 'a-cash', name: '现金', kind: 'cash', nature: 'asset', dueDay: 10 }),
+        account({ id: 'c1', name: '招行', kind: 'credit', nature: 'liability', initialBalance: -200_000, dueDay: 15 }),
+        account({ id: 'c2', name: '无日', kind: 'credit', nature: 'liability', initialBalance: -100_000 }),
+        account({ id: 'c3', name: '已归档', kind: 'credit', nature: 'liability', initialBalance: -50_000, dueDay: 20, archived: true }),
+      ],
+    })
+    const cal = repaymentCalendar(data, '2026-03', '2026-03-10')
+    expect(cal.items).toHaveLength(1)
+    expect(cal.items[0].account.id).toBe('c1')
+    expect(cal.items[0].date).toBe('2026-03-15')
+    expect(cal.items[0].status).toBe('upcoming')
+    expect(cal.items[0].daysDiff).toBe(5)
+    expect(cal.dueDaysCount).toBe(1)
+    expect(cal.totalRemaining).toBe(200_000)
+    // 2026-03 有 31 天，周网格包含全部 31 天
+    const nonNull = cal.weeks.flat().filter(Boolean)
+    expect(nonNull).toHaveLength(31)
+  })
+
+  it('准确区分逾期、今日到期、已还部分、已还与无欠款，且只统计转入与收入为还款', () => {
+    const data = makeData({
+      accounts: [
+        account({ id: 'bank', name: '银行卡', kind: 'bank', nature: 'asset', initialBalance: 2_000_000 }),
+        account({ id: 'overdue', name: '花呗', kind: 'credit', nature: 'liability', initialBalance: -100_000, dueDay: 5 }),
+        account({ id: 'today', name: '招行', kind: 'credit', nature: 'liability', initialBalance: -150_000, dueDay: 10 }),
+        account({ id: 'partial', name: '房贷', kind: 'other', nature: 'liability', initialBalance: -1_000_000, dueDay: 20 }),
+        account({ id: 'paid', name: '白条', kind: 'credit', nature: 'liability', initialBalance: -80_000, dueDay: 12 }),
+        account({ id: 'settled', name: '空卡', kind: 'credit', nature: 'liability', initialBalance: 0, dueDay: 25 }),
+      ],
+      debts: [
+        { id: 'dp1', accountId: 'partial', principal: 1_000_000, monthlyPayment: 400_000, apr: 0, createdAt: 1 },
+      ],
+      transactions: [
+        // 房贷已还一半（2000 元 / 4000 元）
+        tx({ type: 'transfer', accountId: 'bank', toAccountId: 'partial', amount: 200_000, date: '2026-03-08' }),
+        // 白条当月已还 800 元，随后又消费 300 元：无固定月供时本月仍视为已还
+        tx({ type: 'transfer', accountId: 'bank', toAccountId: 'paid', amount: 80_000, date: '2026-03-09' }),
+        tx({ type: 'expense', accountId: 'paid', amount: 30_000, date: '2026-03-10' }),
+        // 余额调整不计入本月已还
+        tx({ type: 'adjust', accountId: 'overdue', amount: 10_000, date: '2026-03-02' }),
+      ],
+    })
+    const cal = repaymentCalendar(data, '2026-03', '2026-03-10')
+    const byId = new Map(cal.items.map((i) => [i.account.id, i]))
+
+    expect(byId.get('overdue')?.status).toBe('overdue')
+    expect(byId.get('overdue')?.repaidInMonth).toBe(0)
+    expect(byId.get('overdue')?.remainingAmount).toBe(90_000)
+
+    expect(byId.get('today')?.status).toBe('today')
+    expect(byId.get('today')?.daysDiff).toBe(0)
+
+    expect(byId.get('partial')?.status).toBe('partial')
+    expect(byId.get('partial')?.repaidInMonth).toBe(200_000)
+    expect(byId.get('partial')?.remainingAmount).toBe(200_000)
+
+    expect(byId.get('paid')?.status).toBe('paid')
+    expect(byId.get('paid')?.remainingAmount).toBe(0)
+    expect(byId.get('paid')?.owed).toBe(30_000)
+
+    expect(byId.get('settled')?.status).toBe('settled')
+    expect(byId.get('settled')?.expectedAmount).toBe(0)
+
+    expect(cal.overdueCount).toBe(1)
+    expect(cal.todayCount).toBe(1)
+    expect(cal.pendingCount).toBe(3)
+    expect(cal.nextDue?.account.id).toBe('overdue')
+  })
+
+  it('同一天有多笔还款时，格子状态按最高优先级展示', () => {
+    const data = makeData({
+      accounts: [
+        account({ id: 'bank', name: '银行卡', kind: 'bank', nature: 'asset', initialBalance: 500_000 }),
+        account({ id: 'c1', name: '卡A', kind: 'credit', nature: 'liability', initialBalance: -50_000, dueDay: 15 }),
+        account({ id: 'c2', name: '卡B', kind: 'credit', nature: 'liability', initialBalance: -60_000, dueDay: 15 }),
+      ],
+      transactions: [
+        tx({ type: 'transfer', accountId: 'bank', toAccountId: 'c1', amount: 50_000, date: '2026-03-10' }),
+      ],
+    })
+    const cal = repaymentCalendar(data, '2026-03', '2026-03-16')
+    const day15 = cal.days.find((d) => d.day === 15)!
+    expect(day15.items).toHaveLength(2)
+    expect(day15.status).toBe('overdue')
+    expect(day15.totalRemaining).toBe(60_000)
+  })
+})
+
+describe('upcomingRepayments', () => {
+  it('跨月与跨年时能捕获未来 7 天内的还款，并避免同一账户重复提醒', () => {
+    const data = makeData({
+      accounts: [
+        account({ id: 'bank', name: '银行卡', kind: 'bank', nature: 'asset', initialBalance: 500_000 }),
+        // 12 月已还，1 月 2 日到期（距 12/28 仅 5 天）
+        account({ id: 'c-jan', name: '招行', kind: 'credit', nature: 'liability', initialBalance: -100_000, dueDay: 2 }),
+        // 12 月 5 日逾期未还，不应再重复列出 1 月 5 日
+        account({ id: 'c-over', name: '花呗', kind: 'credit', nature: 'liability', initialBalance: -50_000, dueDay: 5 }),
+        // 12 月 30 日到期（2 天后）
+        account({ id: 'c-dec', name: '车贷', kind: 'other', nature: 'liability', initialBalance: -300_000, dueDay: 30 }),
+      ],
+      transactions: [
+        // 招行 12 月已还一笔，但仍有欠款留到下月
+        tx({ type: 'transfer', accountId: 'bank', toAccountId: 'c-jan', amount: 20_000, date: '2026-12-01' }),
+      ],
+    })
+
+    const list = upcomingRepayments(data, 7, '2026-12-28')
+    expect(list.map((i) => `${i.account.id}:${i.date}`)).toEqual([
+      'c-over:2026-12-05',
+      'c-dec:2026-12-30',
+      'c-jan:2027-01-02',
+    ])
   })
 })

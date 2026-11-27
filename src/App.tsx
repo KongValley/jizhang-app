@@ -5,7 +5,7 @@ import { useStore } from './store'
 import { useUi } from './ui'
 import { buildBadges, type Badge } from './insights'
 import { HomePage, type QuickAddInput } from './components/Home'
-import { StatsPage } from './components/Stats'
+import { StatsPage, type StatsView } from './components/Stats'
 import { BudgetPage } from './components/Budget'
 import { SettingsPage } from './components/Settings'
 import { TemplatesSheet } from './components/Templates'
@@ -29,6 +29,7 @@ export default function App() {
   const { data, corrupted, saveFailed, addTransaction, markBadgesSeen } = useStore()
   const { toast } = useUi()
   const [tab, setTab] = useState<TabKey>('home')
+  const [statsView, setStatsView] = useState<StatsView>('flow')
   const [month, setMonth] = useState(currentMonth())
   const [quickOpen, setQuickOpen] = useState(false)
   const [editing, setEditing] = useState<Transaction | null>(null)
@@ -119,6 +120,10 @@ export default function App() {
             onQuickAdd={handleQuickAdd}
             onManageTemplates={openTemplates}
             onOpenAchievements={() => setAchievementsOpen(true)}
+            onOpenRepaymentCalendar={() => {
+              setStatsView('debt')
+              setTab('stats')
+            }}
           />
         )}
         {tab === 'stats' && (
@@ -127,6 +132,8 @@ export default function App() {
             onMonthChange={setMonth}
             onEdit={openEdit}
             onOpenSettings={() => setTab('settings')}
+            view={statsView}
+            onViewChange={setStatsView}
           />
         )}
         {tab === 'budget' && <BudgetPage month={month} onMonthChange={setMonth} />}

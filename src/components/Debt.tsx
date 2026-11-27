@@ -1,12 +1,15 @@
 import { useMemo, useState } from 'react'
+import type { Account } from '../types'
 import { useStore } from '../store'
 import { AmountField, EmptyState, ProgressBar, Sheet, useUi } from '../ui'
 import { Icon } from '../icons'
 import {
+  accountNature,
   debtProjection,
   debtSummary,
   forecastPayoff,
   type DebtItem,
+  type RepaymentItem,
 } from '../stats'
 import { accountIcon } from '../storage'
 import {
@@ -20,25 +23,54 @@ import {
   shortMonthLabel,
   signedYuan,
   smartYuan,
+  todayKey,
   yuan,
 } from '../utils'
+import { RepaymentCalendar } from './RepaymentCalendar'
 
 const QUICK_PAYMENTS = [500, 1000, 2000, 3000, 5000]
+const QUICK_DUE_DAYS = [1, 5, 10, 15, 20, 25, 31]
 
 export function DebtPage({ onOpenSettings }: { onOpenSettings?: () => void }) {
   const { data } = useStore()
   const summary = useMemo(() => debtSummary(data), [data])
   const projection = useMemo(() => debtProjection(summary.items, 600), [summary.items])
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [repaying, setRepaying] = useState<RepaymentItem | null>(null)
 
-  const editing = summary.items.find((i) => i.account.id === editingId) ?? null
+  const activeLiabilities = useMemo(
+    () => data.accounts.filter((a) => !a.archived && accountNature(a) === 'liability'),
+    [data.accounts],
+  )
 
-  if (summary.items.length === 0) {
+  const editing = useMemo<DebtItem | null>(() => {
+    if (!editingId) return null
+    const found = summary.items.find((i) => i.account.id === editingId)
+    if (found) return found
+    const acc = activeLiabilities.find((a) => a.id === editingId)
+    if (!acc) return null
+    return {
+      account: acc,
+      owed: 0,
+      principal: 0,
+      repaid: 0,
+      progress: 0,
+      monthlyPayment: 0,
+      paymentSource: 'none',
+      avgReduction: 0,
+      forecast: forecastPayoff(0, 0, 0),
+      repaidThisMonth: 0,
+      settled: true,
+      overPrincipal: false,
+    }
+  }, [editingId, summary.items, activeLiabilities])
+
+  if (summary.items.length === 0 && activeLiabilities.length === 0) {
     return (
       <EmptyState
         icon="credit-card"
         title="还没有负债账户"
-        hint="添加信用卡、房贷或借款账户后，这里会显示还款进度，并预测何时还清"
+        hint="添加信用卡、房贷或借款账户后，这里会显示还款日历、进度，并预测何时还清"
         action={onOpenSettings ? '去添加账户' : undefined}
         onAction={onOpenSettings}
       />
@@ -51,68 +83,79 @@ export function DebtPage({ onOpenSettings }: { onOpenSettings?: () => void }) {
 
   return (
     <div className="debt-view">
-      <section className="balance-card debt-hero">
-        <div className="balance-card__glow balance-card__glow--a" />
-        <div className="balance-card__glow balance-card__glow--b" />
-        <div className="balance-card__top">
-          <span className="balance-card__label">
-            {summary.settled ? '负债已还清' : '总欠款'}
-          </span>
-          <span className="worth-hero__date">截至今天</span>
-        </div>
-        <div className="balance-card__amount">
-          <small>¥</small>
-          {formatMoney(summary.totalOwed)}
-        </div>
+      {cards.length > 0 && (
+        <section className="balance-card debt-hero">
+          <div className="balance-card__glow balance-card__glow--a" />
+          <div className="balance-card__glow balance-card__glow--b" />
+          <div className="balance-card__top">
+            <span className="balance-card__label">
+              {summary.settled ? '负债已还清' : '总欠款'}
+            </span>
+            <span className="worth-hero__date">截至今天</span>
+          </div>
+          <div className="balance-card__amount">
+            <small>¥</small>
+            {formatMoney(summary.totalOwed)}
+          </div>
 
-        <div className="debt-hero__track">
-          <i style={{ width: `${percent}%` }} />
-        </div>
-        <div className="debt-hero__meta">
-          <span>
-            已还 <b>{percent}%</b>
-          </span>
-          <span>
-            起始本金 <b>{yuan(summary.totalPrincipal, 0)}</b>
-          </span>
-          <span>
-            本月已还 <b>{yuan(summary.repaidThisMonth, 0)}</b>
-          </span>
-        </div>
+          <div className="debt-hero__track">
+            <i style={{ width: `${percent}%` }} />
+          </div>
+          <div className="debt-hero__meta">
+            <span>
+              已还 <b>{percent}%</b>
+            </span>
+            <span>
+              起始本金 <b>{yuan(summary.totalPrincipal, 0)}</b>
+            </span>
+            <span>
+              本月已还 <b>{yuan(summary.repaidThisMonth, 0)}</b>
+            </span>
+          </div>
 
-        <div className="debt-hero__forecast">
-          {summary.settled ? (
-            <>
-              <Icon name="check" size={15} />
-              所有负债已还清
-            </>
-          ) : summary.monthsLeft !== null && summary.payoffDate ? (
-            <>
-              <Icon name="sparkle" size={15} />
-              预计 <b>{monthLabel(summary.payoffDate)}</b> 还清，还需 {summary.monthsLeft} 个月
-            </>
-          ) : (
-            <>
-              <Icon name="info" size={15} />
-              还没有可用的每月还款额，先给每项负债设置计划
-            </>
-          )}
-        </div>
-      </section>
+          <div className="debt-hero__forecast">
+            {summary.settled ? (
+              <>
+                <Icon name="check" size={15} />
+                所有负债已还清
+              </>
+            ) : summary.monthsLeft !== null && summary.payoffDate ? (
+              <>
+                <Icon name="sparkle" size={15} />
+                预计 <b>{monthLabel(summary.payoffDate)}</b> 还清，还需 {summary.monthsLeft} 个月
+              </>
+            ) : (
+              <>
+                <Icon name="info" size={15} />
+                还没有可用的每月还款额，先给每项负债设置计划
+              </>
+            )}
+          </div>
+        </section>
+      )}
 
-      <div className="section-head">
-        <h2 className="section-title">还款进度</h2>
-        <span className="section-hint">
-          {settledCount ? `${settledCount} 项已还清 · ` : ''}
-          共 {cards.length} 项
-        </span>
-      </div>
+      <RepaymentCalendar
+        onEditAccount={(account: Account) => setEditingId(account.id)}
+        onRepay={(item) => setRepaying(item)}
+      />
 
-      <div className="debt-list">
-        {cards.map((item) => (
-          <DebtRow key={item.account.id} item={item} onClick={() => setEditingId(item.account.id)} />
-        ))}
-      </div>
+      {cards.length > 0 && (
+        <>
+          <div className="section-head">
+            <h2 className="section-title">还款进度</h2>
+            <span className="section-hint">
+              {settledCount ? `${settledCount} 项已还清 · ` : ''}
+              共 {cards.length} 项
+            </span>
+          </div>
+
+          <div className="debt-list">
+            {cards.map((item) => (
+              <DebtRow key={item.account.id} item={item} onClick={() => setEditingId(item.account.id)} />
+            ))}
+          </div>
+        </>
+      )}
 
       {projection.length > 2 && (
         <section className="card debt-forecast">
@@ -142,6 +185,11 @@ export function DebtPage({ onOpenSettings }: { onOpenSettings?: () => void }) {
       <DebtPlanSheet
         item={editing}
         onClose={() => setEditingId(null)}
+      />
+
+      <RepaySheet
+        item={repaying}
+        onClose={() => setRepaying(null)}
       />
     </div>
   )
@@ -189,6 +237,7 @@ function DebtRow({ item, onClick }: { item: DebtItem; onClick: () => void }) {
           <span>{forecastLabel}</span>
         </span>
         <span className="debt-row__sub">
+          {item.account.dueDay ? `每月 ${item.account.dueDay} 日还款 · ` : ''}
           {item.monthlyPayment > 0
             ? `每月 ${yuan(item.monthlyPayment, 0)}${
                 item.paymentSource === 'history' ? '（按近 6 个月估算）' : ''
@@ -291,9 +340,11 @@ function DebtPlanSheet({ item, onClose }: { item: DebtItem | null; onClose: () =
 }
 
 function DebtPlanForm({ item, onClose }: { item: DebtItem; onClose: () => void }) {
-  const { saveDebtPlan, deleteDebtPlan } = useStore()
+  const { saveDebtPlan, deleteDebtPlan, updateAccount } = useStore()
   const { toast, confirm } = useUi()
-  const [principal, setPrincipal] = useState(() => centsToInput(item.principal))
+  const initialPrincipalText = item.principal > 0 ? centsToInput(item.principal) : ''
+  const [dueDay, setDueDay] = useState(() => (item.account.dueDay ? String(item.account.dueDay) : ''))
+  const [principal, setPrincipal] = useState(() => initialPrincipalText)
   const [payment, setPayment] = useState(() =>
     item.plan?.monthlyPayment ? centsToInput(item.plan.monthlyPayment) : '',
   )
@@ -307,19 +358,50 @@ function DebtPlanForm({ item, onClose }: { item: DebtItem; onClose: () => void }
   const needed = target ? suggestPayment(item.owed, target, Number(apr) || 0) : 0
 
   const submit = () => {
+    const rawDue = dueDay.trim()
+    let parsedDueDay: number | undefined
+    if (rawDue) {
+      const n = Number(rawDue)
+      if (!Number.isInteger(n) || n < 1 || n > 31) {
+        toast('每月还款日请填写 1 到 31 之间的整数')
+        return
+      }
+      parsedDueDay = n
+    }
+
     const principalCents = parseAmountText(principal)
-    if (principalCents <= 0) {
+    const paymentVal = parseAmountText(payment)
+    const aprVal = Number(apr) || 0
+    const dueDayChanged = parsedDueDay !== item.account.dueDay
+    const shouldSavePlan =
+      Boolean(item.plan) ||
+      principal !== initialPrincipalText ||
+      paymentVal > 0 ||
+      aprVal > 0 ||
+      Boolean(target)
+
+    if (shouldSavePlan && principalCents <= 0) {
       toast('请填写起始本金')
       return
     }
-    saveDebtPlan(item.account.id, {
-      principal: principalCents,
-      monthlyPayment: parseAmountText(payment),
-      apr: Number(apr) || 0,
-      targetDate: target || undefined,
-    })
+    if (!shouldSavePlan && !dueDayChanged && !parsedDueDay) {
+      toast('请填写每月还款日或还款计划')
+      return
+    }
+
+    if (dueDayChanged) {
+      updateAccount(item.account.id, { dueDay: parsedDueDay })
+    }
+    if (shouldSavePlan) {
+      saveDebtPlan(item.account.id, {
+        principal: principalCents,
+        monthlyPayment: paymentVal,
+        apr: aprVal,
+        targetDate: target || undefined,
+      })
+    }
     haptic(8)
-    toast('还款计划已保存')
+    toast(shouldSavePlan ? '还款计划已保存' : '还款日已保存')
     onClose()
   }
 
@@ -338,6 +420,43 @@ function DebtPlanForm({ item, onClose }: { item: DebtItem; onClose: () => void }
 
   return (
     <div className="sheet__body">
+      <div className="field">
+        <span className="field__label">每月还款日（1-31，用于还款日历）</span>
+        <div className="due-day-input">
+          <span>每月</span>
+          <input
+            inputMode="numeric"
+            name="dueDay"
+            aria-label="每月还款日"
+            value={dueDay}
+            placeholder="不设"
+            maxLength={2}
+            onChange={(e) => {
+              const next = e.target.value.replace(/[^\d]/g, '')
+              if (!next || (Number(next) >= 1 && Number(next) <= 31)) setDueDay(next)
+            }}
+          />
+          <span>日</span>
+          {dueDay && (
+            <button type="button" className="text-btn" onClick={() => setDueDay('')}>
+              清除
+            </button>
+          )}
+        </div>
+        <div className="chips chips--wrap">
+          {QUICK_DUE_DAYS.map((d) => (
+            <button
+              key={d}
+              type="button"
+              className={cn('chip chip--sm', dueDay === String(d) && 'is-active')}
+              onClick={() => setDueDay(String(d))}
+            >
+              {d === 31 ? '月末' : `${d}日`}
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div className="field">
         <span className="field__label">起始本金（用来算还款进度）</span>
         <AmountField value={principal} onChange={setPrincipal} placeholder="0.00" />
@@ -448,4 +567,128 @@ function monthsBetween(from: string, to: string): number {
   const [fy, fm] = from.split('-').map(Number)
   const [ty, tm] = to.split('-').map(Number)
   return (ty - fy) * 12 + (tm - fm)
+}
+
+/* ------------------------------------------------------------------ */
+
+function RepaySheet({ item, onClose }: { item: RepaymentItem | null; onClose: () => void }) {
+  return (
+    <Sheet
+      open={item !== null}
+      onClose={onClose}
+      title="记录还款"
+      subtitle={item ? `${item.account.name} · 待还 ${yuan(item.remainingAmount)}` : undefined}
+    >
+      {item && <RepayForm key={`${item.account.id}-${item.date}`} item={item} onClose={onClose} />}
+    </Sheet>
+  )
+}
+
+function RepayForm({ item, onClose }: { item: RepaymentItem; onClose: () => void }) {
+  const { data, addTransaction } = useStore()
+  const { toast } = useUi()
+
+  const sourceAccounts = useMemo(() => {
+    const active = data.accounts.filter((a) => !a.archived && a.id !== item.account.id)
+    return active.sort((a, b) => {
+      const aAsset = accountNature(a) === 'asset' ? 0 : 1
+      const bAsset = accountNature(b) === 'asset' ? 0 : 1
+      return aAsset - bAsset
+    })
+  }, [data.accounts, item.account.id])
+
+  const defaultDate = item.date.slice(0, 7) === currentMonth() ? todayKey() : item.date
+  const [fromId, setFromId] = useState(() => sourceAccounts[0]?.id ?? '')
+  const [amount, setAmount] = useState(() => centsToInput(item.remainingAmount))
+  const [date, setDate] = useState(defaultDate)
+  const [note, setNote] = useState('还款')
+
+  const submit = () => {
+    const cents = parseAmountText(amount)
+    if (cents <= 0) {
+      toast('请填写还款金额')
+      return
+    }
+    if (!fromId) {
+      toast('请先添加一个付款账户')
+      return
+    }
+    if (!date) {
+      toast('请选择还款日期')
+      return
+    }
+    addTransaction({
+      type: 'transfer',
+      amount: cents,
+      categoryId: '',
+      accountId: fromId,
+      toAccountId: item.account.id,
+      note: note.trim() || '还款',
+      date,
+    })
+    haptic(8)
+    toast(`已记录还款 ${yuan(cents)}`)
+    onClose()
+  }
+
+  return (
+    <div className="sheet__body">
+      <div className="field">
+        <span className="field__label">还款金额</span>
+        <AmountField value={amount} onChange={setAmount} autoFocus />
+      </div>
+
+      <div className="field">
+        <span className="field__label">付款账户</span>
+        {sourceAccounts.length === 0 ? (
+          <p className="field__hint">需要先在「我的 → 账户」添加一个资产账户才能转账还款</p>
+        ) : (
+          <div className="chips chips--wrap">
+            {sourceAccounts.map((acc) => (
+              <button
+                key={acc.id}
+                type="button"
+                className={cn('chip', fromId === acc.id && 'is-active')}
+                onClick={() => setFromId(acc.id)}
+              >
+                <Icon name={accountIcon(acc.kind)} size={14} />
+                {acc.name}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="field-row">
+        <label className="field">
+          <span className="field__label">还款日期</span>
+          <input
+            type="date"
+            aria-label="还款日期"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span className="field__label">备注</span>
+          <input
+            aria-label="还款备注"
+            value={note}
+            maxLength={40}
+            placeholder="还款"
+            onChange={(e) => setNote(e.target.value)}
+          />
+        </label>
+      </div>
+
+      <button
+        type="button"
+        className="btn btn--primary btn--block btn--tall"
+        disabled={sourceAccounts.length === 0}
+        onClick={submit}
+      >
+        确认还款
+      </button>
+    </div>
+  )
 }

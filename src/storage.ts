@@ -167,12 +167,18 @@ function normalizeAccount(input: any): Account | null {
     : kind === 'credit'
       ? 'liability'
       : 'asset'
+  const rawDueDay = Math.round(Number(input.dueDay))
+  const dueDay =
+    nature === 'liability' && Number.isFinite(rawDueDay) && rawDueDay >= 1 && rawDueDay <= 31
+      ? rawDueDay
+      : undefined
   return {
     id: String(input.id),
     name: String(input.name),
     kind,
     nature,
     initialBalance: Math.round(Number(input.initialBalance)) || 0,
+    dueDay,
     archived: Boolean(input.archived) || undefined,
   }
 }

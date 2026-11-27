@@ -110,6 +110,22 @@ describe('normalizeData', () => {
     expect(d.accounts[0].nature).toBe('liability')
   })
 
+  it('负债账户保留合法的每月还款日，资产账户与非法值被忽略', () => {
+    const d = normalizeData({
+      version: 4,
+      accounts: [
+        { id: 'a1', name: '招行', kind: 'credit', nature: 'liability', dueDay: 15 },
+        { id: 'a2', name: '花呗', kind: 'other', nature: 'liability', dueDay: 35 },
+        { id: 'a3', name: '白条', kind: 'other', nature: 'liability', dueDay: 0 },
+        { id: 'a4', name: '现金', kind: 'cash', nature: 'asset', dueDay: 10 },
+      ],
+    })
+    expect(d.accounts.find((a) => a.id === 'a1')?.dueDay).toBe(15)
+    expect(d.accounts.find((a) => a.id === 'a2')?.dueDay).toBeUndefined()
+    expect(d.accounts.find((a) => a.id === 'a3')?.dueDay).toBeUndefined()
+    expect(d.accounts.find((a) => a.id === 'a4')?.dueDay).toBeUndefined()
+  })
+
   it('周期账单缺少 anchorDay 时按 nextDate 补齐', () => {
     const d = normalizeData({
       version: 4,

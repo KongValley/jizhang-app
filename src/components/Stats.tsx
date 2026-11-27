@@ -7,7 +7,7 @@ import { BalanceView } from './Balance'
 import { DebtPage } from './Debt'
 import { RecapSheet } from './Recap'
 
-type StatsView = 'flow' | 'balance' | 'debt'
+export type StatsView = 'flow' | 'balance' | 'debt'
 
 /**
  * 统计页外壳：只负责标题栏、视图切换和月度小结弹层。
@@ -22,15 +22,24 @@ export function StatsPage({
   onMonthChange,
   onEdit: _onEdit,
   onOpenSettings,
+  view: controlledView,
+  onViewChange,
 }: {
   month: string
   onMonthChange: (month: string) => void
   /** 预留：后续从统计页点开某笔记账时使用 */
   onEdit?: (tx: Transaction) => void
   onOpenSettings?: () => void
+  view?: StatsView
+  onViewChange?: (view: StatsView) => void
 }) {
-  const [view, setView] = useState<StatsView>('flow')
+  const [innerView, setInnerView] = useState<StatsView>('flow')
   const [recapOpen, setRecapOpen] = useState(false)
+  const view = controlledView ?? innerView
+  const setView = (next: StatsView) => {
+    setInnerView(next)
+    onViewChange?.(next)
+  }
 
   return (
     <div className="page">
